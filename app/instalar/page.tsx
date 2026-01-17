@@ -1,3 +1,5 @@
+export const dynamic = 'force-dynamic';
+
 import { createClient } from '@vercel/postgres';
 
 export default async function Instalar() {
