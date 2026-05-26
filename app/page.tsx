@@ -1,39 +1,99 @@
 "use client";
 import React, { useState, useEffect } from 'react';
-import { Home, PlusCircle, Search, TrendingUp, Trash2, X } from 'lucide-react';
-import { db } from '../lib/firebase'; 
+import { Home, PlusCircle, Search, TrendingUp, Trash2, X, LogOut, Lock, Mail } from 'lucide-react';
+// Usando o caminho solicitado: '../lib/firebase'
+import { db, auth } from '../lib/firebase'; 
 import { collection, addDoc, query, orderBy, onSnapshot, doc, deleteDoc } from 'firebase/firestore';
+// Importações necessárias para o Login
+import { 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword, 
+  signOut, 
+  onAuthStateChanged 
+} from 'firebase/auth';
 
 export default function MercadoApp() {
+  // ESTADOS DE AUTENTICAÇÃO
+  const [usuario, setUsuario] = useState<any>(null);
+  const [emailAuth, setEmailAuth] = useState('');
+  const [senhaAuth, setSenhaAuth] = useState('');
+  const [modoRegistro, setModoRegistro] = useState(false);
+  const [carregandoAuth, setCarregandoAuth] = useState(true);
+
+  // ESTADOS DO APLICATIVO
   const [activeTab, setActiveTab] = useState('home');
   const [compras, setCompras] = useState<any[]>([]);
   const [nome, setNome] = useState('');
   const [valor, setValor] = useState('');
   const [mercado, setMercado] = useState('');
-  const [carregando, setCarregando] = useState(true);
-
-  // 1. ESTADO PARA A BUSCA
+  const [carregandoDados, setCarregandoDados] = useState(true);
   const [busca, setBusca] = useState('');
 
+  // 1. MONITORIZAR O ESTADO DO UTILIZADOR
   useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setUsuario(user);
+      setCarregandoAuth(false);
+    });
+    return () => unsubscribeAuth();
+  }, []);
+
+  // 2. BUSCAR DADOS (Apenas se o utilizador estiver logado)
+  useEffect(() => {
+    if (!usuario) return;
+
+    setCarregandoDados(true);
     const q = query(collection(db, "compras"), orderBy("data", "desc"));
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+    const unsubscribeDados = onSnapshot(q, (querySnapshot) => {
       const itens: any[] = [];
       querySnapshot.forEach((doc) => {
         itens.push({ id: doc.id, ...doc.data() });
       });
       setCompras(itens);
-      setCarregando(false);
+      setCarregandoDados(false);
     });
-    return () => unsubscribe();
-  }, []);
 
-  // 2. LÓGICA DE FILTRO
+    return () => unsubscribeDados();
+  }, [usuario]);
+
+  // LÓGICA DE FILTRO
   const comprasFiltradas = compras.filter(compra => 
-    compra.item.toLowerCase().includes(busca.toLowerCase()) ||
-    compra.mercado.toLowerCase().includes(busca.toLowerCase())
+    compra.item?.toLowerCase().includes(busca.toLowerCase()) ||
+    compra.mercado?.toLowerCase().includes(busca.toLowerCase())
   );
 
+  // FUNÇÕES DE AUTENTICAÇÃO
+  const lidarComLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailAuth || !senhaAuth) return alert("Preencha todos os campos!");
+    try {
+      await signInWithEmailAndPassword(auth, emailAuth, senhaAuth);
+    } catch (error: any) {
+      console.error(error);
+      alert("Erro ao entrar: Verifique o e-mail e a senha.");
+    }
+  };
+
+  const lidarComRegistro = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailAuth || !senhaAuth) return alert("Preencha todos os campos!");
+    if (senhaAuth.length < 6) return alert("A senha deve ter pelo menos 6 caracteres!");
+    try {
+      await createUserWithEmailAndPassword(auth, emailAuth, senhaAuth);
+      alert("Conta criada com sucesso!");
+    } catch (error: any) {
+      console.error(error);
+      alert("Erro ao criar conta. Verifique se o e-mail é válido.");
+    }
+  };
+
+  const fazerLogout = () => {
+    if (confirm("Deseja mesmo sair da sua conta?")) {
+      signOut(auth);
+    }
+  };
+
+  // FUNÇÕES DO BANCO DE DADOS
   const salvarCompra = async () => {
     const valorFormatado = valor.replace(',', '.');
     if (!nome || !valorFormatado || isNaN(parseFloat(valorFormatado))) {
@@ -45,7 +105,8 @@ export default function MercadoApp() {
         item: nome,
         preco: parseFloat(valorFormatado),
         mercado: mercado || 'Não informado',
-        data: new Date().toISOString()
+        data: new Date().toISOString(),
+        criadoPor: usuario.email // Guarda quem adicionou o item
       });
       setNome(''); setValor(''); setMercado('');
       setActiveTab('home');
@@ -66,20 +127,104 @@ export default function MercadoApp() {
     }
   };
 
+  // TELA DE CARREGAMENTO INICIAL
+  if (carregandoAuth) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400">
+        <p className="animate-pulse font-bold">A inicializar segurança...</p>
+      </div>
+    );
+  }
+
+  // TELA DE LOGIN / REGISTRO (Se não estiver logado)
+  if (!usuario) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 font-sans">
+        <div className="w-full max-w-md bg-slate-900 border border-slate-800 p-8 rounded-3xl shadow-2xl space-y-6">
+          <div className="text-center">
+            <div className="inline-block bg-fuchsia-500/10 p-4 rounded-full border border-fuchsia-500/20 mb-3">
+              <TrendingUp className="text-fuchsia-500" size={32} />
+            </div>
+            <h1 className="text-3xl font-black">Meus <span className="text-fuchsia-500">Preços</span></h1>
+            <p className="text-sm text-slate-400 mt-1">
+              {modoRegistro ? "Crie a sua conta de acesso" : "Faça login para gerir os seus preços"}
+            </p>
+          </div>
+
+          <form onSubmit={modoRegistro ? lidarComRegistro : lidarComLogin} className="space-y-4">
+            <div className="relative">
+              <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
+              <input 
+                type="email" 
+                placeholder="Seu e-mail"
+                value={emailAuth}
+                onChange={(e) => setEmailAuth(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-fuchsia-500 transition-all text-white"
+              />
+            </div>
+
+            <div className="relative">
+              <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
+              <input 
+                type="password" 
+                placeholder="Sua senha"
+                value={senhaAuth}
+                onChange={(e) => setSenhaAuth(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-fuchsia-500 transition-all text-white"
+              />
+            </div>
+
+            <button 
+              type="submit"
+              className="w-full bg-fuchsia-600 hover:bg-fuchsia-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-lg shadow-fuchsia-900/20 active:scale-95"
+            >
+              {modoRegistro ? "CRIAR CONTA" : "ENTRAR NO APP"}
+            </button>
+          </form>
+
+          <div className="text-center pt-2">
+            <button 
+              onClick={() => setModoRegistro(!modoRegistro)}
+              className="text-xs font-semibold text-fuchsia-400 hover:underline"
+            >
+              {modoRegistro ? "Já tem uma conta? Entre aqui" : "Não tem conta? Registe-se com o seu e-mail"}
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // APLICATIVO PRINCIPAL (Apenas para utilizadores logados)
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-4 pb-24 font-sans">
       <div className="max-w-md mx-auto">
         
+        {/* HEADER COM BOTÃO DE LOGOUT */}
         <header className="flex justify-between items-center mb-8 pt-4">
-          <h1 className="text-3xl font-extrabold tracking-tight">
-            Meus <span className="text-fuchsia-500">Preços</span>
-          </h1>
-          <div className="bg-slate-900 p-2 rounded-full border border-slate-800">
-            <TrendingUp className="text-fuchsia-500" size={24} />
+          <div>
+            <h1 className="text-3xl font-extrabold tracking-tight">
+              Meus <span className="text-fuchsia-500">Preços</span>
+            </h1>
+            <p className="text-[10px] text-slate-500 font-medium truncate max-w-[180px]">
+              Olá, {usuario.email}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button 
+              onClick={fazerLogout}
+              className="bg-slate-900 p-2 rounded-full border border-slate-800 text-slate-400 hover:text-red-400 transition-colors"
+              title="Sair da conta"
+            >
+              <LogOut size={20} />
+            </button>
+            <div className="bg-slate-900 p-2 rounded-full border border-slate-800">
+              <TrendingUp className="text-fuchsia-500" size={20} />
+            </div>
           </div>
         </header>
 
-        {/* 3. CAMPO DE BUSCA (Aparece apenas na Home) */}
+        {/* CAMPO DE BUSCA */}
         {activeTab === 'home' && (
           <div className="relative mb-6 animate-in fade-in duration-500">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
@@ -101,6 +246,7 @@ export default function MercadoApp() {
           </div>
         )}
 
+        {/* CONTEÚDO: HOME */}
         {activeTab === 'home' && (
           <div className="space-y-4">
             <h2 className="text-xl font-semibold text-slate-400">
@@ -108,7 +254,7 @@ export default function MercadoApp() {
             </h2>
             
             <div className="grid gap-3">
-              {carregando ? (
+              {carregandoDados ? (
                 <p className="text-slate-500 text-center py-10 animate-pulse">Carregando preços...</p>
               ) : comprasFiltradas.length === 0 ? (
                 <p className="text-slate-500 text-center py-10 italic">
@@ -145,6 +291,7 @@ export default function MercadoApp() {
           </div>
         )}
 
+        {/* CONTEÚDO: NOVO PREÇO */}
         {activeTab === 'novo' && (
            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
            <h2 className="text-2xl font-bold text-fuchsia-500">Novo Preço</h2>
@@ -194,6 +341,7 @@ export default function MercadoApp() {
          </div>
         )}
 
+        {/* MENU INFERIOR FIXO */}
         <nav className="fixed bottom-6 left-4 right-4 bg-slate-900/80 backdrop-blur-xl border border-slate-800 rounded-3xl p-2 flex justify-around items-center shadow-2xl z-50">
           <button 
             onClick={() => {setActiveTab('home'); setBusca('');}}
@@ -211,9 +359,8 @@ export default function MercadoApp() {
             <span className="text-[10px] font-bold mt-1 uppercase">Novo</span>
           </button>
 
-          {/* 4. BOTÃO DE BUSCA ATIVADO */}
           <button 
-            onClick={() => {setActiveTab('home'); document.querySelector('input')?.focus();}}
+            onClick={() => {setActiveTab('home'); setTimeout(() => document.querySelector('input')?.focus(), 100);}}
             className={`flex flex-col items-center p-3 rounded-2xl transition-all ${activeTab === 'home' && busca ? 'text-fuchsia-500 bg-fuchsia-500/10' : 'text-slate-500'}`}
           >
             <Search size={24} />
