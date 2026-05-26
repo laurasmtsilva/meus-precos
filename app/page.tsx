@@ -1,7 +1,6 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { Home, PlusCircle, Search, TrendingUp, Trash2, X, LogOut, Lock, Mail, Check } from 'lucide-react';
-// Caminho solicitado padrão: '../lib/firebase'
 import { db, auth } from '../lib/firebase'; 
 import { collection, addDoc, query, orderBy, onSnapshot, doc, deleteDoc } from 'firebase/firestore';
 import { 
@@ -28,10 +27,15 @@ export default function MercadoApp() {
   const [carregandoDados, setCarregandoDados] = useState(true);
   const [busca, setBusca] = useState('');
 
-  // ESTADOS PARA SUGESTÃO DE PRODUTOS (AUTOCOMPLETE)
+  // ESTADOS PARA SUGESTÃO DE PRODUTOS
   const [sugestoes, setSugestoes] = useState<string[]>([]);
   const [sugestoesFiltradas, setSugestoesFiltradas] = useState<string[]>([]);
   const [mostrarSugestoes, setMostrarSugestoes] = useState(false);
+
+  // ESTADOS PARA SUGESTÃO DE MERCADOS
+  const [sugestoesMercado, setSugestoesMercado] = useState<string[]>([]);
+  const [sugestoesMercadoFiltradas, setSugestoesMercadoFiltradas] = useState<string[]>([]);
+  const [mostrarSugestoesMercado, setMostrarSugestoesMercado] = useState(false);
 
   // MONITORIZAR O ESTADO DO UTILIZADOR
   useEffect(() => {
@@ -42,7 +46,7 @@ export default function MercadoApp() {
     return () => unsubscribeAuth();
   }, []);
 
-  // BUSCAR DADOS (Lista de Compras e Lista de Sugestões Únicas)
+  // BUSCAR DADOS
   useEffect(() => {
     if (!usuario) return;
 
@@ -51,43 +55,59 @@ export default function MercadoApp() {
     const unsubscribeDados = onSnapshot(q, (querySnapshot) => {
       const itens: any[] = [];
       const nomesUnicos = new Set<string>();
+      const mercadosUnicos = new Set<string>();
 
       querySnapshot.forEach((doc) => {
         const dados = doc.data();
         itens.push({ id: doc.id, ...dados });
         
-        // Guarda o nome do item limpando espaços extras para a lista de sugestões
         if (dados.item) {
           nomesUnicos.add(dados.item.trim());
+        }
+
+        if (dados.mercado && dados.mercado.trim() !== 'Não informado') {
+          mercadosUnicos.add(dados.mercado.trim());
         }
       });
 
       setCompras(itens);
-      // Transforma o Set em uma lista ordenada alfabeticamente
       setSugestoes(Array.from(nomesUnicos).sort());
+      setSugestoesMercado(Array.from(mercadosUnicos).sort());
       setCarregandoDados(false);
     });
 
     return () => unsubscribeDados();
   }, [usuario]);
 
-  // GERENCIAR FILTRO DE SUGESTÕES CONFORME DIGITA
+  // GERENCIAR FILTRO DE SUGESTÕES DE PRODUTOS (CORRIGIDO)
   useEffect(() => {
     if (nome.trim() === '') {
       setSugestoesFiltradas([]);
       return;
     }
-
-    const filtradas = sugestoes.filter(produto =>
+    // Aqui estava "congestoes", arrumei para "sugestoes" e adicionei a tipagem (produto: string)
+    const filtradas = sugestoes.filter((produto: string) =>
       produto.toLowerCase().includes(nome.toLowerCase()) &&
-      produto.toLowerCase() !== nome.toLowerCase() // Não sugere se for exatamente igual
+      produto.toLowerCase() !== nome.toLowerCase()
     );
-
     setSugestoesFiltradas(filtradas);
   }, [nome, sugestoes]);
 
-  // LÓGICA DE FILTRO DA BUSCA (HOME)
-  const comprasFiltradas = compras.filter(compra => 
+  // GERENCIAR FILTRO DE SUGESTÕES DE MERCADOS (CORRIGIDO)
+  useEffect(() => {
+    if (mercado.trim() === '') {
+      setSugestoesMercadoFiltradas([]);
+      return;
+    }
+    const filtradas = sugestoesMercado.filter((m: string) =>
+      m.toLowerCase().includes(mercado.toLowerCase()) &&
+      m.toLowerCase() !== mercado.toLowerCase() 
+    );
+    setSugestoesMercadoFiltradas(filtradas);
+  }, [mercado, sugestoesMercado]);
+
+  // LÓGICA DE FILTRO DA BUSCA
+  const comprasFiltradas = compras.filter((compra: any) => 
     compra.item?.toLowerCase().includes(busca.toLowerCase()) ||
     compra.mercado?.toLowerCase().includes(busca.toLowerCase())
   );
@@ -125,8 +145,8 @@ export default function MercadoApp() {
 
   // FUNÇÕES DO BANCO DE DADOS
   const salvarCompra = async () => {
-    // Formata retirando espaços extras nas pontas
     const nomeFormatado = nome.trim(); 
+    const mercadoFormatado = mercado.trim();
     const valorFormatado = valor.replace(',', '.');
 
     if (!nomeFormatado || !valorFormatado || isNaN(parseFloat(valorFormatado))) {
@@ -137,7 +157,7 @@ export default function MercadoApp() {
       await addDoc(collection(db, "compras"), {
         item: nomeFormatado,
         preco: parseFloat(valorFormatado),
-        mercado: mercado.trim() || 'Não informado',
+        mercado: mercadoFormatado || 'Não informado',
         data: new Date().toISOString(),
         criadoPor: usuario.email
       });
@@ -155,7 +175,7 @@ export default function MercadoApp() {
         await deleteDoc(doc(db, "compras", id));
       } catch (e) {
         console.error("Erro ao excluir: ", e);
-        alert("Erro ao excluir the item.");
+        alert("Erro ao excluir o item.");
       }
     }
   };
@@ -291,7 +311,7 @@ export default function MercadoApp() {
                     {busca ? "Nenhum resultado encontrado..." : "Nenhum preço salvo ainda..."}
                   </p>
                 ) : (
-                  comprasFiltradas.map((compra) => (
+                  comprasFiltradas.map((compra: any) => (
                     <div key={compra.id} className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex justify-between items-center shadow-xl">
                       <div className="flex-1">
                         <p className="font-bold text-slate-100 text-lg">{compra.item}</p>
@@ -322,13 +342,13 @@ export default function MercadoApp() {
           </>
         )}
 
-        {/* CONTEÚDO: NOVO PREÇO (Com Autocomplete Inteligente) */}
+        {/* CONTEÚDO: NOVO PREÇO */}
         {activeTab === 'novo' && (
            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
            <h2 className="text-2xl font-bold text-fuchsia-500">Novo Preço</h2>
            <div className="space-y-4 relative">
              
-             {/* CAMPO DO PRODUTO COM LISTA DE SUGESTÕES */}
+             {/* CAMPO DO PRODUTO */}
              <div className="relative">
                <label className="block text-sm font-semibold text-slate-400 mb-2">O que você comprou?</label>
                <input 
@@ -336,12 +356,11 @@ export default function MercadoApp() {
                  value={nome} 
                  onChange={(e) => setNome(e.target.value)} 
                  onFocus={() => setMostrarSugestoes(true)}
-                 onBlur={() => setTimeout(() => setMostrarSugestoes(false), 200)} // Delay para dar tempo de clicar
+                 onBlur={() => setTimeout(() => setMostrarSugestoes(false), 200)}
                  placeholder="Ex: Pasta de Amendoim" 
                  className="w-full p-4 rounded-xl bg-slate-900 border border-slate-800 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500 outline-none transition-all placeholder:text-slate-600 text-white" 
                />
 
-               {/* BALÃO FLUTUANTE DE SUGESTÕES */}
                {mostrarSugestoes && sugestoesFiltradas.length > 0 && (
                  <div className="absolute left-0 right-0 top-[88px] bg-slate-900 border-2 border-slate-800 rounded-xl shadow-2xl max-h-48 overflow-y-auto z-50 animate-in fade-in zoom-in-95 duration-150">
                    {sugestoesFiltradas.map((sugestao, index) => (
@@ -362,6 +381,7 @@ export default function MercadoApp() {
                )}
              </div>
              
+             {/* GRID: PREÇO E MERCADO */}
              <div className="grid grid-cols-2 gap-4">
                <div>
                  <label className="block text-sm font-semibold text-slate-400 mb-2">Preço (R$)</label>
@@ -374,15 +394,38 @@ export default function MercadoApp() {
                    className="w-full p-4 rounded-xl bg-slate-900 border border-slate-800 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500 outline-none transition-all placeholder:text-slate-600 text-white" 
                  />
                </div>
-               <div>
+
+               {/* CAMPO DO MERCADO */}
+               <div className="relative">
                  <label className="block text-sm font-semibold text-slate-400 mb-2">Mercado</label>
                  <input 
                    type="text" 
                    value={mercado} 
                    onChange={(e) => setMercado(e.target.value)} 
+                   onFocus={() => setMostrarSugestoesMercado(true)}
+                   onBlur={() => setTimeout(() => setMostrarSugestoesMercado(false), 200)}
                    placeholder="Ex: Carrefour" 
                    className="w-full p-4 rounded-xl bg-slate-900 border border-slate-800 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500 outline-none transition-all placeholder:text-slate-600 text-white" 
                  />
+
+                 {mostrarSugestoesMercado && sugestoesMercadoFiltradas.length > 0 && (
+                   <div className="absolute left-0 right-0 top-[88px] bg-slate-900 border-2 border-slate-800 rounded-xl shadow-2xl max-h-48 overflow-y-auto z-50 animate-in fade-in zoom-in-95 duration-150">
+                     {sugestoesMercadoFiltradas.map((sugestao, index) => (
+                       <button
+                         key={index}
+                         type="button"
+                         onClick={() => {
+                           setMercado(sugestao);
+                           setMostrarSugestoesMercado(false);
+                         }}
+                         className="w-full text-left p-4 hover:bg-fuchsia-600/10 hover:text-fuchsia-400 border-b border-slate-800/50 last:border-0 flex justify-between items-center font-medium transition-colors"
+                       >
+                         <span className="truncate">{sugestao}</span>
+                         <Check size={14} className="text-fuchsia-500 opacity-60 flex-shrink-0 ml-1" />
+                       </button>
+                     ))}
+                   </div>
+                 )}
                </div>
              </div>
 
