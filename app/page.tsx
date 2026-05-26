@@ -1,10 +1,9 @@
 "use client";
 import React, { useState, useEffect } from 'react';
-import { Home, PlusCircle, Search, TrendingUp, Trash2, X, LogOut, Lock, Mail } from 'lucide-react';
-// Usando o caminho solicitado: '../lib/firebase'
+import { Home, PlusCircle, Search, TrendingUp, Trash2, X, LogOut, Lock, Mail, Check } from 'lucide-react';
+// Caminho solicitado padrão: '../lib/firebase'
 import { db, auth } from '../lib/firebase'; 
 import { collection, addDoc, query, orderBy, onSnapshot, doc, deleteDoc } from 'firebase/firestore';
-// Importações necessárias para o Login
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -29,7 +28,12 @@ export default function MercadoApp() {
   const [carregandoDados, setCarregandoDados] = useState(true);
   const [busca, setBusca] = useState('');
 
-  // 1. MONITORIZAR O ESTADO DO UTILIZADOR
+  // ESTADOS PARA SUGESTÃO DE PRODUTOS (AUTOCOMPLETE)
+  const [sugestoes, setSugestoes] = useState<string[]>([]);
+  const [sugestoesFiltradas, setSugestoesFiltradas] = useState<string[]>([]);
+  const [mostrarSugestoes, setMostrarSugestoes] = useState(false);
+
+  // MONITORIZAR O ESTADO DO UTILIZADOR
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setUsuario(user);
@@ -38,7 +42,7 @@ export default function MercadoApp() {
     return () => unsubscribeAuth();
   }, []);
 
-  // 2. BUSCAR DADOS (Apenas se o utilizador estiver logado)
+  // BUSCAR DADOS (Lista de Compras e Lista de Sugestões Únicas)
   useEffect(() => {
     if (!usuario) return;
 
@@ -46,17 +50,43 @@ export default function MercadoApp() {
     const q = query(collection(db, "compras"), orderBy("data", "desc"));
     const unsubscribeDados = onSnapshot(q, (querySnapshot) => {
       const itens: any[] = [];
+      const nomesUnicos = new Set<string>();
+
       querySnapshot.forEach((doc) => {
-        itens.push({ id: doc.id, ...doc.data() });
+        const dados = doc.data();
+        itens.push({ id: doc.id, ...dados });
+        
+        // Guarda o nome do item limpando espaços extras para a lista de sugestões
+        if (dados.item) {
+          nomesUnicos.add(dados.item.trim());
+        }
       });
+
       setCompras(itens);
+      // Transforma o Set em uma lista ordenada alfabeticamente
+      setSugestoes(Array.from(nomesUnicos).sort());
       setCarregandoDados(false);
     });
 
     return () => unsubscribeDados();
   }, [usuario]);
 
-  // LÓGICA DE FILTRO
+  // GERENCIAR FILTRO DE SUGESTÕES CONFORME DIGITA
+  useEffect(() => {
+    if (nome.trim() === '') {
+      setSugestoesFiltradas([]);
+      return;
+    }
+
+    const filtradas = sugestoes.filter(produto =>
+      produto.toLowerCase().includes(nome.toLowerCase()) &&
+      produto.toLowerCase() !== nome.toLowerCase() // Não sugere se for exatamente igual
+    );
+
+    setSugestoesFiltradas(filtradas);
+  }, [nome, sugestoes]);
+
+  // LÓGICA DE FILTRO DA BUSCA (HOME)
   const comprasFiltradas = compras.filter(compra => 
     compra.item?.toLowerCase().includes(busca.toLowerCase()) ||
     compra.mercado?.toLowerCase().includes(busca.toLowerCase())
@@ -95,18 +125,21 @@ export default function MercadoApp() {
 
   // FUNÇÕES DO BANCO DE DADOS
   const salvarCompra = async () => {
+    // Formata retirando espaços extras nas pontas
+    const nomeFormatado = nome.trim(); 
     const valorFormatado = valor.replace(',', '.');
-    if (!nome || !valorFormatado || isNaN(parseFloat(valorFormatado))) {
+
+    if (!nomeFormatado || !valorFormatado || isNaN(parseFloat(valorFormatado))) {
       return alert("Preencha o nome e um preço válido!");
     }
 
     try {
       await addDoc(collection(db, "compras"), {
-        item: nome,
+        item: nomeFormatado,
         preco: parseFloat(valorFormatado),
-        mercado: mercado || 'Não informado',
+        mercado: mercado.trim() || 'Não informado',
         data: new Date().toISOString(),
-        criadoPor: usuario.email // Guarda quem adicionou o item
+        criadoPor: usuario.email
       });
       setNome(''); setValor(''); setMercado('');
       setActiveTab('home');
@@ -122,7 +155,7 @@ export default function MercadoApp() {
         await deleteDoc(doc(db, "compras", id));
       } catch (e) {
         console.error("Erro ao excluir: ", e);
-        alert("Erro ao excluir o item.");
+        alert("Erro ao excluir the item.");
       }
     }
   };
@@ -136,7 +169,7 @@ export default function MercadoApp() {
     );
   }
 
-  // TELA DE LOGIN / REGISTRO (Se não estiver logado)
+  // TELA DE LOGIN / REGISTRO
   if (!usuario) {
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 font-sans">
@@ -195,12 +228,11 @@ export default function MercadoApp() {
     );
   }
 
-  // APLICATIVO PRINCIPAL (Apenas para utilizadores logados)
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-4 pb-24 font-sans">
       <div className="max-w-md mx-auto">
         
-        {/* HEADER COM BOTÃO DE LOGOUT */}
+        {/* HEADER */}
         <header className="flex justify-between items-center mb-8 pt-4">
           <div>
             <h1 className="text-3xl font-extrabold tracking-tight">
@@ -224,87 +256,110 @@ export default function MercadoApp() {
           </div>
         </header>
 
-        {/* CAMPO DE BUSCA */}
-        {activeTab === 'home' && (
-          <div className="relative mb-6 animate-in fade-in duration-500">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
-            <input 
-              type="text"
-              placeholder="Buscar item ou mercado..."
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-4 pl-12 pr-12 outline-none focus:border-fuchsia-500 transition-all text-white"
-            />
-            {busca && (
-              <button 
-                onClick={() => setBusca('')}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
-              >
-                <X size={20} />
-              </button>
-            )}
-          </div>
-        )}
-
         {/* CONTEÚDO: HOME */}
         {activeTab === 'home' && (
-          <div className="space-y-4">
-            <h2 className="text-xl font-semibold text-slate-400">
-              {busca ? `Resultados para "${busca}"` : "Últimas adições"}
-            </h2>
-            
-            <div className="grid gap-3">
-              {carregandoDados ? (
-                <p className="text-slate-500 text-center py-10 animate-pulse">Carregando preços...</p>
-              ) : comprasFiltradas.length === 0 ? (
-                <p className="text-slate-500 text-center py-10 italic">
-                  {busca ? "Nenhum resultado encontrado..." : "Nenhum preço salvo ainda..."}
-                </p>
-              ) : (
-                comprasFiltradas.map((compra) => (
-                  <div key={compra.id} className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex justify-between items-center shadow-xl">
-                    <div className="flex-1">
-                      <p className="font-bold text-slate-100 text-lg">{compra.item}</p>
-                      <p className="text-xs text-slate-500 font-medium uppercase tracking-wider">
-                        {compra.mercado} • {new Date(compra.data).toLocaleDateString('pt-BR')}
-                      </p>
-                    </div>
-                    
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <p className="font-black text-fuchsia-400 text-xl">
-                          R$ {compra.preco.toFixed(2).replace('.', ',')}
+          <>
+            <div className="relative mb-6 animate-in fade-in duration-500">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={20} />
+              <input 
+                type="text"
+                placeholder="Buscar item ou mercado..."
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-800 rounded-2xl py-4 pl-12 pr-12 outline-none focus:border-fuchsia-500 transition-all text-white"
+              />
+              {busca && (
+                <button 
+                  onClick={() => setBusca('')}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                >
+                  <X size={20} />
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <h2 className="text-xl font-semibold text-slate-400">
+                {busca ? `Resultados para "${busca}"` : "Últimas adições"}
+              </h2>
+              
+              <div className="grid gap-3">
+                {carregandoDados ? (
+                  <p className="text-slate-500 text-center py-10 animate-pulse">Carregando preços...</p>
+                ) : comprasFiltradas.length === 0 ? (
+                  <p className="text-slate-500 text-center py-10 italic">
+                    {busca ? "Nenhum resultado encontrado..." : "Nenhum preço salvo ainda..."}
+                  </p>
+                ) : (
+                  comprasFiltradas.map((compra) => (
+                    <div key={compra.id} className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex justify-between items-center shadow-xl">
+                      <div className="flex-1">
+                        <p className="font-bold text-slate-100 text-lg">{compra.item}</p>
+                        <p className="text-xs text-slate-500 font-medium uppercase tracking-wider">
+                          {compra.mercado} • {new Date(compra.data).toLocaleDateString('pt-BR')}
                         </p>
                       </div>
                       
-                      <button 
-                        onClick={() => excluirCompra(compra.id)}
-                        className="p-2 text-slate-600 hover:text-red-500 transition-colors"
-                      >
-                        <Trash2 size={18} />
-                      </button>
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <p className="font-black text-fuchsia-400 text-xl">
+                            R$ {compra.preco.toFixed(2).replace('.', ',')}
+                          </p>
+                        </div>
+                        
+                        <button 
+                          onClick={() => excluirCompra(compra.id)}
+                          className="p-2 text-slate-600 hover:text-red-500 transition-colors"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
-              )}
+                  ))
+                )}
+              </div>
             </div>
-          </div>
+          </>
         )}
 
-        {/* CONTEÚDO: NOVO PREÇO */}
+        {/* CONTEÚDO: NOVO PREÇO (Com Autocomplete Inteligente) */}
         {activeTab === 'novo' && (
            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
            <h2 className="text-2xl font-bold text-fuchsia-500">Novo Preço</h2>
-           <div className="space-y-4">
-             <div>
+           <div className="space-y-4 relative">
+             
+             {/* CAMPO DO PRODUTO COM LISTA DE SUGESTÕES */}
+             <div className="relative">
                <label className="block text-sm font-semibold text-slate-400 mb-2">O que você comprou?</label>
                <input 
                  type="text" 
                  value={nome} 
                  onChange={(e) => setNome(e.target.value)} 
+                 onFocus={() => setMostrarSugestoes(true)}
+                 onBlur={() => setTimeout(() => setMostrarSugestoes(false), 200)} // Delay para dar tempo de clicar
                  placeholder="Ex: Pasta de Amendoim" 
                  className="w-full p-4 rounded-xl bg-slate-900 border border-slate-800 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500 outline-none transition-all placeholder:text-slate-600 text-white" 
                />
+
+               {/* BALÃO FLUTUANTE DE SUGESTÕES */}
+               {mostrarSugestoes && sugestoesFiltradas.length > 0 && (
+                 <div className="absolute left-0 right-0 top-[88px] bg-slate-900 border-2 border-slate-800 rounded-xl shadow-2xl max-h-48 overflow-y-auto z-50 animate-in fade-in zoom-in-95 duration-150">
+                   {sugestoesFiltradas.map((sugestao, index) => (
+                     <button
+                       key={index}
+                       type="button"
+                       onClick={() => {
+                         setNome(sugestao);
+                         setMostrarSugestoes(false);
+                       }}
+                       className="w-full text-left p-4 hover:bg-fuchsia-600/10 hover:text-fuchsia-400 border-b border-slate-800/50 last:border-0 flex justify-between items-center font-medium transition-colors"
+                     >
+                       <span>{sugestao}</span>
+                       <Check size={16} className="text-fuchsia-500 opacity-60" />
+                     </button>
+                   ))}
+                 </div>
+               )}
              </div>
              
              <div className="grid grid-cols-2 gap-4">
